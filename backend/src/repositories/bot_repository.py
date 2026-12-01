@@ -1,20 +1,23 @@
 from datetime import datetime, timezone
+
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import update
 
 from sqlalchemy.engine import CursorResult
 from models.bot_model import BotModel
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+
 
 from utils.symbols import normalize_pair
-from exceptions.bot_exceptions import BotNotFoundError, BotRunningError
+from exceptions.bot_exceptions import BotNotFoundError, BotRunningError, BotAlreadyExistsError
 
 
 class BotInfoResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: int
     symbol: str
     is_running: bool
-    created_at: datetime | None = None
+    createdAt: datetime | None = None
 
 
 class BotRepository:
@@ -27,7 +30,7 @@ class BotRepository:
             id=getattr(row, "id"),
             symbol=getattr(row, "symbol"),
             is_running=getattr(row, "is_running"),
-            created_at=getattr(row, "created_at", None),
+            createdAt=getattr(row, "createdAt", None),
         )
 
     def get_by_id(self, bot_id: int) -> BotInfoResponse | None:
@@ -36,7 +39,7 @@ class BotRepository:
                 BotModel.id,
                 BotModel.symbol,
                 BotModel.is_running,
-                BotModel.created_at,
+                BotModel.createdAt,
             )
             .filter(BotModel.id == bot_id)
             .first()
@@ -86,15 +89,15 @@ class BotRepository:
 
         #first search if bot with this symbol already exist in db
         if self.get_by_symbol(normalized_symbol) is not None:
-            raise ValueError(f"Bot with symbol '{normalized_symbol}' already exists")
+            raise BotAlreadyExistsError(normalized_symbol)
 
         newbot = BotModel(symbol=normalized_symbol)
         self.db.add(newbot)
         self.db.commit()
         self.db.refresh(newbot)
-        return BotInfoResponse.model_validate(newbot)
+        return  self._to_response(newbot)
 
-    def delete_bot(self, symbol: str) -> BotInfoResponse | None:
+    def delete_bot(self, symbol: str) -> BotInfoResponse:
         normalized_symbol = normalize_pair(symbol)
 
         bot = self.get_by_symbol(normalized_symbol)
@@ -107,7 +110,7 @@ class BotRepository:
 
         # bot doenst run in ram so it can be deletet
 
-        self.db.query(BotModel).filter(BotModel.symbol == normalized_symbol).delete()
+        self.db.query(BotModel).filter(BotModel.id == bot.id).delete()
         self.db.commit()
 
         return bot

@@ -9,6 +9,7 @@ class BotNotFoundError(BotError):
         self.symbol = symbol
         super().__init__(message or f"Bot with symbol '{symbol}' does not exist.")
 
+
 class BotRunningError(BotError):
     """Wird geworfen, wenn eine Aktion wegen eines laufenden Bots blockiert ist."""
 
