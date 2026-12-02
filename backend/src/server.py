@@ -85,7 +85,7 @@ app.add_middleware(
 )
 
 app.include_router(alerts.router)
-app.include_router(auth.router)
+app.include_router(auth.router, prefix="/api/auth")
 app.include_router(bots.router)
 app.include_router(ws_router)
 

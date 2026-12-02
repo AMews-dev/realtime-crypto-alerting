@@ -18,13 +18,21 @@ class InvalidTokenError(Exception):
 
 
 class AuthService:
-    def __init__(self, user_repo: UserRepository, hash_password, create_access_token, create_refresh_token, decode_jwt):
+    def __init__(
+        self,
+        user_repo: UserRepository,
+        hash_pw_fn=hash_password,
+        verify_pw_fn=verify_pw,
+        create_access_token_fn=create_access_token,
+        create_refresh_token_fn=create_refresh_token,
+        decode_jwt_fn=decode_jwt,
+    ):
         self.user_repo = user_repo
-        self.hash_pw = hash_password
-        self.verify_pw = verify_pw
-        self.create_access_token = create_access_token
-        self.create_refresh_token = create_refresh_token
-        self.decode_jwt = decode_jwt
+        self.hash_pw = hash_pw_fn
+        self.verify_pw = verify_pw_fn
+        self.create_access_token = create_access_token_fn
+        self.create_refresh_token = create_refresh_token_fn
+        self.decode_jwt = decode_jwt_fn
 
     def register_user(self, email: str, password: str):
         if self.user_repo.get_by_email(str(email)):
@@ -32,15 +40,15 @@ class AuthService:
 
         hashed = self.hash_pw(password)
 
-        new_user = User(email=email, hashed=hashed)
+        new_user = self.user_repo.create(email, hashed)
         token_data = {"sub": str(new_user.id), "is_admin": getattr(new_user, "isAdmin", False)}
         access_token = self.create_access_token(token_data)
         return new_user, access_token
 
     def login_user(self, email: str, password: str):
         user = self.user_repo.get_by_email(str(email))
-        stored_hash = getattr(user, "hashed_password", getattr(user, "hashedPassword", None)) if user else None
-        if not user or not stored_hash:
+        stored_hash = getattr(user, "hashedPassword", getattr(user, "hashedPassword", None)) if user else None
+        if not user or not stored_hash or not self.verify_pw(password, stored_hash):
             raise InvalidCredentialsError("Invalid email or password")
 
         token_data = {
@@ -68,6 +76,6 @@ class AuthService:
             raise InvalidTokenError("Invalid token payload")
 
         return self.create_access_token(
-            {"sub": str(user_id), "is_admin": payload.get("is_admin", False)},
+            {"sub": str(user_id), "isAdmin": payload.get("isAdmin", False)},
             expires_delta=timedelta(minutes=15),
         )
