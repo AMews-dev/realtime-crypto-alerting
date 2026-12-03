@@ -2,6 +2,7 @@ from api.routes import auth as auth_module
 from database import get_db
 
 
+#! TEST HTPP_Endpoints with FASTAI TESTCLIENt
 class FakeUser:
     def __init__(self, user_id: int, email: str, hashed_password: str, is_admin: bool = False):
         self.id = user_id
