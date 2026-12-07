@@ -9,8 +9,8 @@ class FakeUser:
     def __init__(self):
         self.id = 1
         self.email = "test@example.com"
-        self.hashed_password = "hashed-password"
-        self.is_admin = False
+        self.hashedPassword = "hashed-password"
+        self.isAdmin = False
 
 
 @pytest.fixture

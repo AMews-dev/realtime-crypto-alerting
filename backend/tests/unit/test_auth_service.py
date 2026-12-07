@@ -13,7 +13,7 @@ def test_register_user_success(auth_service, fake_user, mock_user_repo, mock_has
     # Act: Zu testende Methode aufrufen
     result_user, token = auth_service.register_user(
         email="test@example.com",
-        password="Secret123!",
+        password="hashed-password",
     )
 
     # Assert: Ergebnisse überprüfen
@@ -23,7 +23,7 @@ def test_register_user_success(auth_service, fake_user, mock_user_repo, mock_has
     mock_user_repo.get_by_email.assert_called_once_with(
         "test@example.com"
     )
-    mock_hash_pw.assert_called_once_with("Secret123!")
+    mock_hash_pw.assert_called_once_with("hashed-password")
 
     mock_user_repo.create.assert_called_once_with(
         "test@example.com",
@@ -64,7 +64,7 @@ def test_login_user_success(
 
     mock_verify_pw.assert_called_once_with(
         "Secret123!",
-        "hashed-password",
+        fake_user.hashedPassword,
     )
 
     mock_create_access_token.assert_called_once()
@@ -161,7 +161,7 @@ def test_refresh_access_token_success(
 ):
     mock_decode_jwt.return_value = {
         "sub": "1",
-        "is_admin": True,
+        "isAdmin": True,
         "type": "refresh",
     }
 
@@ -174,7 +174,7 @@ def test_refresh_access_token_success(
     mock_create_access_token.assert_called_once_with(
         {
             "sub": "1",
-            "is_admin": True,
+            "isAdmin": True,
         },
         expires_delta=timedelta(minutes=15),
     )
@@ -187,7 +187,7 @@ def test_refresh_access_token_wrong_type(
 ):
     mock_decode_jwt.return_value = {
         "sub": "1",
-        "is_admin": False,
+        "isAdmin": False,
         "type": "access",
     }
 

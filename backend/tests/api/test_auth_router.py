@@ -1,6 +1,10 @@
 from api.routes import auth as auth_module
 from database import get_db
 
+from unittest.mock import MagicMock
+
+from services.auth_service import InvalidCredentialsError
+
 
 #! TEST HTPP_Endpoints with FASTAI TESTCLIENt
 class FakeUser:
@@ -12,14 +16,26 @@ class FakeUser:
 
 
 def test_login_success_sets_cookies(auth_client, fake_user, monkeypatch):
-    monkeypatch.setattr(auth_module, "FindUser", lambda email, db: fake_user)
-    monkeypatch.setattr(auth_module, "verify_pw", lambda plain, hashed: hashed == f"hashed:{plain}")
-    monkeypatch.setattr(auth_module, "create_access_token", lambda data, expires_delta=None: "acc-jwt")
-    monkeypatch.setattr(auth_module, "create_refresh_token", lambda data, expires_delta=None: "ref-jwt")
+    mock_service = MagicMock()
+
+    mock_service.login_user.return_value = (
+        fake_user,
+        "acc-jwt",
+        "ref-jwt",
+    )
+
+    monkeypatch.setitem(
+        auth_client.app.dependency_overrides,
+        auth_module.get_auth_service,
+        lambda: mock_service,
+    )
 
     res = auth_client.post(
         "/api/auth/login",
-        json={"email": "trader@example.com", "password": "pw123"},
+        json={
+            "email": fake_user.email,
+            "password": "test-password",
+        },
     )
 
     assert res.status_code == 200
@@ -28,13 +44,31 @@ def test_login_success_sets_cookies(auth_client, fake_user, monkeypatch):
     assert cookie_val is not None
     assert cookie_val.strip('"') == "Bearer acc-jwt"
 
+    # Prüfen, ob der Service korrekt aufgerufen wurde:
+    mock_service.login_user.assert_called_once_with(
+        email=fake_user.email,
+        password="test-password",
+    )
+
 
 def test_login_invalid_credentials_returns_401(auth_client, monkeypatch):
-    monkeypatch.setattr(auth_module, "FindUser", lambda email, db: None)
+    mock_service = MagicMock()
+
+    mock_service.login_user.side_effect = InvalidCredentialsError()
+
+    monkeypatch.setitem(
+        auth_client.app.dependency_overrides,
+        auth_module.get_auth_service,
+        lambda: mock_service,
+    )
 
     res = auth_client.post(
         "/api/auth/login",
-        json={"email": "unknown@example.com", "password": "wrong"},
+        json={
+            "email": "unknown@example.com",
+            "password": "wrong",
+        },
     )
 
     assert res.status_code == 401
+    assert res.json()["detail"] == "Email or Password incorrect."

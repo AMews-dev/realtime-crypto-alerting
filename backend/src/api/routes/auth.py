@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from database import get_db
 from repositories.user_repository import UserRepository
@@ -16,7 +16,7 @@ def get_auth_service(db: Session = Depends(get_db)) -> AuthService:
     return AuthService(user_repo=user_repo)
 
 
-@router.post("/register")
+@router.post("/register", status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
 def register_user(request: Request, user_data: CreateUserSchema, response: Response,
                   auth_service: AuthService = Depends(get_auth_service)):
@@ -42,7 +42,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
 
 
 @limiter.limit("5/minute")
-@router.post("/login")
+@router.post("/login", status_code=status.HTTP_200_OK)
 def login_user(request: Request, login_data: UserLoginSchema, response: Response,
                auth_service: AuthService = Depends(get_auth_service), ):
     try:
@@ -72,7 +72,7 @@ def login_user(request: Request, login_data: UserLoginSchema, response: Response
 
     return {
         "status": "Erfolgreich eingeloggt",
-        "is_admin": getattr(user, "is_admin", getattr(user, "isAdmin", False)),
+        "is_admin": user.isAdmin,
     }
 
 
@@ -96,11 +96,15 @@ def refresh_token(request: Request, response: Response, auth_service: AuthServic
         max_age=15 * 60,
     )
 
-    return {"status": "refreshed"}
+    return {"status": "Token erfolgreich erneuert"}
 
 
-@router.post("logout")
+@router.post("logout", status_code=status.HTTP_200_OK)
 def logout(response: Response):
     response.delete_cookie("access_token")
-    response.delete_cookie("refresh_token", path="/refresh")
-    return {"status": "logged_out"}
+    response.delete_cookie(
+        "refresh_token",
+        path="/api/auth/refresh",
+    )
+
+    return {"message": "Logout erfolgreich"}

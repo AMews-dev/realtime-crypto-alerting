@@ -20,21 +20,25 @@ import models.user_model
 import models.coin_model
 import models.price_alarm_model
 import api.routes.auth as auth_module
+
+
 class FakeUser:
-    def __init__(self, user_id: int, email: str, hashed_password: str, is_admin: bool = False):
+    def __init__(self, user_id: int, email: str, hashedPassword: str, isAdmin: bool = False):
         self.id = user_id
         self.email = email
-        self.hashedPassword = hashed_password
-        self.isAdmin = is_admin
+        self.hashedPassword = hashedPassword
+        self.isAdmin = isAdmin
+
 
 @pytest.fixture
 def fake_user():
     return FakeUser(
         user_id=1,
         email="trader@example.com",
-        hashed_password="hashed:pw123",
-        is_admin=False,
+        hashedPassword="hashed:pw123",
+        isAdmin=False,
     )
+
 
 @pytest.fixture
 def auth_client(make_router_client):
@@ -50,6 +54,7 @@ def auth_client(make_router_client):
 
     client.close()
     app.dependency_overrides.clear()
+
 
 @pytest.fixture()
 def db_session():
@@ -76,7 +81,7 @@ def make_router_client(monkeypatch):
     created_apps: list[FastAPI] = []
 
     def _build(
-        *routers_with_prefix,
+            *routers_with_prefix,
             overrides=None,
             state=None,
             limiter=None,
@@ -108,5 +113,3 @@ def make_router_client(monkeypatch):
         return TestClient(app), app
 
     yield _build
-
-
