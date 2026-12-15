@@ -8,17 +8,15 @@ from sqlalchemy.orm import Session
 # Passe diesen Import an dein Projekt an:
 from models.price_alarm_model import PriceAlarm, AlarmType, AlarmDirection
 
+
 # -------------------------------------------------------------------
 # 1. Reine Logik zur Alarm-Evaluierung (OHNE DB-Zugriff)
 # -------------------------------------------------------------------
 def evaluate_alarm_condition(
-    alarm: PriceAlarm,
-    current_price: float,
-    get_historical_price: Optional[Callable[[str, int], Optional[float]]] = None
+        alarm: PriceAlarm,
+        current_price: float,
+        get_historical_price: Optional[Callable[[str, int], Optional[float]]] = None
 ) -> bool:
-    """
-    Prüft rein logisch, ob ein einzelner PriceAlarm beim aktuellen Kurs auslösen muss.
-    """
     # --- ABSOLUTE_PRICE ---
     if alarm.alarm_type == AlarmType.ABSOLUTE_PRICE:
         if alarm.target_price is None:
@@ -26,48 +24,71 @@ def evaluate_alarm_condition(
 
         if alarm.direction == AlarmDirection.ABOVE:
             return current_price >= alarm.target_price
-        elif alarm.direction == AlarmDirection.BELOW:
+
+        if alarm.direction == AlarmDirection.BELOW:
             return current_price <= alarm.target_price
-        elif alarm.direction == AlarmDirection.BOTH:
+
+        if alarm.direction == AlarmDirection.BOTH:
             if alarm.reference_price is None:
                 return False
+
             target_distance = abs(alarm.target_price - alarm.reference_price)
             current_distance = abs(current_price - alarm.reference_price)
             return current_distance >= target_distance
 
-    # --- DYNAMIC_PERCENTAGE ---
+    # DYNAMIC_PERCENTAGE
     elif alarm.alarm_type == AlarmType.DYNAMIC_PERCENTAGE:
-        if alarm.target_percentage is None or not alarm.reference_price:
+        if (
+                alarm.target_percentage is None
+                or alarm.target_percentage < 0
+                or alarm.reference_price is None
+                or alarm.reference_price <= 0
+        ):
             return False
 
-        price_change_pct = ((current_price - alarm.reference_price) / alarm.reference_price) * 100.0
+        change_pct = ((current_price - alarm.reference_price)
+                      / alarm.reference_price) * 100
 
         if alarm.direction == AlarmDirection.ABOVE:
-            return price_change_pct >= alarm.target_percentage
-        elif alarm.direction == AlarmDirection.BELOW:
-            return price_change_pct <= -alarm.target_percentage
-        elif alarm.direction == AlarmDirection.BOTH:
-            return abs(price_change_pct) >= alarm.target_percentage
+            return change_pct >= alarm.target_percentage
 
-    # --- TIMEFRAME_PERCENTAGE ---
+        if alarm.direction == AlarmDirection.BELOW:
+            return change_pct <= -alarm.target_percentage
+
+        if alarm.direction == AlarmDirection.BOTH:
+            return abs(change_pct) >= alarm.target_percentage
+
+        # TIMEFRAME_PERCENTAGE
     elif alarm.alarm_type == AlarmType.TIMEFRAME_PERCENTAGE:
-        if alarm.target_percentage is None or alarm.timeframe_minutes is None:
-            return False
-        if not get_historical_price:
+        if (
+                alarm.target_percentage is None
+                or alarm.target_percentage < 0
+                or alarm.timeframe_minutes is None
+                or alarm.timeframe_minutes <= 0
+                or get_historical_price is None
+        ):
             return False
 
-        old_price = get_historical_price(alarm.coin_symbol, alarm.timeframe_minutes)
-        if not old_price:
+        old_price = get_historical_price(
+            alarm.coin_symbol,
+            alarm.timeframe_minutes
+        )
+
+        if old_price is None or old_price <= 0:
             return False
 
-        timeframe_change_pct = ((current_price - old_price) / old_price) * 100.0
+        change_pct = (
+                             (current_price - old_price) / old_price
+                     ) * 100
 
         if alarm.direction == AlarmDirection.ABOVE:
-            return timeframe_change_pct >= alarm.target_percentage
-        elif alarm.direction == AlarmDirection.BELOW:
-            return timeframe_change_pct <= -alarm.target_percentage
-        elif alarm.direction == AlarmDirection.BOTH:
-            return abs(timeframe_change_pct) >= alarm.target_percentage
+            return change_pct >= alarm.target_percentage
+
+        if alarm.direction == AlarmDirection.BELOW:
+            return change_pct <= -alarm.target_percentage
+
+        if alarm.direction == AlarmDirection.BOTH:
+            return abs(change_pct) >= alarm.target_percentage
 
     return False
 
@@ -75,11 +96,11 @@ def evaluate_alarm_condition(
 # -------------------------------------------------------------------
 # 2. Preis-Tick Verarbeitung mit DB-Update
 # -------------------------------------------------------------------
-async def process_price_tick(
-    db: Session,
-    coin_symbol: str,
-    current_price: float,
-    get_historical_price_func=None
+def process_price_tick(
+        db: Session,
+        coin_symbol: str,
+        current_price: float,
+        get_historical_price_func=None
 ):
     """
     Wird aufgerufen, wenn ein neuer Preis reinkommt.
@@ -119,6 +140,7 @@ async def process_price_tick(
 # 3. Timeframe Price-History Memory Buffer
 # -------------------------------------------------------------------
 price_history = defaultdict(list)
+
 
 def record_price(symbol: str, price: float):
     """Speichert den aktuellen Preis mit Zeitstempel und säubert Daten älter als 60 Min."""

@@ -1,6 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
+from api.dependencies.auth_dependencies import get_current_user
+from config.settings import settings
 from database import get_db
+from repositories.refresh_token_repository import RefreshTokenRepository
 from repositories.user_repository import UserRepository
 from services.auth_service import AuthService, EmailAlreadyExistsError, InvalidTokenError, InvalidCredentialsError
 from utils.limiter import limiter
@@ -11,34 +14,59 @@ from models.user_model import User
 router = APIRouter(tags=["auth"])
 
 
-def get_auth_service(db: Session = Depends(get_db)) -> AuthService:
+def get_auth_service(db: Session = Depends(get_db)):
     user_repo = UserRepository(db, User)
-    return AuthService(user_repo=user_repo)
+    refresh_repo = RefreshTokenRepository(db)
+
+    return AuthService(
+        user_repo=user_repo,
+        refresh_repo=refresh_repo,
+    )
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
-def register_user(request: Request, user_data: CreateUserSchema, response: Response,
-                  auth_service: AuthService = Depends(get_auth_service)):
+def register_user(
+        request: Request,
+        user_data: CreateUserSchema,
+        response: Response,
+        auth_service: AuthService = Depends(get_auth_service),
+):
     try:
-        _, token = auth_service.register_user(
+        user, access_token, refresh_token = auth_service.register_user(
             email=str(user_data.email),
             password=user_data.password,
         )
     except EmailAlreadyExistsError as exc:
-        raise HTTPException(status_code=400, detail="Email existiert") from exc
+        raise HTTPException(
+            status_code=400,
+            detail="Email existiert",
+        ) from exc
 
     response.set_cookie(
         key="access_token",
-        value=f"Bearer {token}",
+        value=f"Bearer {access_token}",
         httponly=True,
-        max_age=1800,
+        secure=settings.is_production,
         samesite="lax",
+        max_age=15 * 60,
+        path="/",
     )
-    return {"message": "User erfolgreich registriert"}
 
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        httponly=True,
+        secure=settings.is_production,
+        samesite="lax",
+        max_age=7 * 24 * 60 * 60,
+        path="/api/auth/refresh",
+    )
 
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
+    return {
+        "message": "User erfolgreich registriert",
+        "is_admin": user.isAdmin,
+    }
 
 
 @limiter.limit("5/minute")
@@ -46,7 +74,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
 def login_user(request: Request, login_data: UserLoginSchema, response: Response,
                auth_service: AuthService = Depends(get_auth_service), ):
     try:
-        user, access_token, refresh_token = auth_service.login_user(
+        user, access_token,  b  = auth_service.login_user(
             email=str(login_data.email),
             password=login_data.password,
         )
@@ -57,17 +85,20 @@ def login_user(request: Request, login_data: UserLoginSchema, response: Response
         key="access_token",
         value=f"Bearer {access_token}",
         httponly=True,
+        secure=settings.is_production,
         samesite="lax",
         max_age=15 * 60,
+        path="/",
     )
 
     response.set_cookie(
         key="refresh_token",
         value=refresh_token,
         httponly=True,
+        secure=settings.is_production,
         samesite="lax",
-        path="/api/auth/refresh",
         max_age=7 * 24 * 60 * 60,
+        path="/api/auth/refresh",
     )
 
     return {
@@ -77,34 +108,88 @@ def login_user(request: Request, login_data: UserLoginSchema, response: Response
 
 
 @router.post("/refresh")
-def refresh_token(request: Request, response: Response, auth_service: AuthService = Depends(get_auth_service), ):
-    # 1. Refresh-Token aus Cookie lesen
-    re_token = request.cookies.get("refresh_token")
-    if not re_token:
-        raise HTTPException(status_code=401, detail="Kein Refresh-Token vorhanden")
+def refresh_token(
+        request: Request,
+        response: Response,
+        auth_service: AuthService = Depends(get_auth_service),
+):
+    refresh_token_value = request.cookies.get("refresh_token")
+
+    if not refresh_token_value:
+        raise HTTPException(
+            status_code=401,
+            detail="Refresh token missing",
+        )
 
     try:
-        new_access_token = auth_service.refresh_access_token(re_token)
+        access_token, new_refresh_token = (
+            auth_service.refresh_access_token(refresh_token_value)
+        )
+
     except InvalidTokenError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        response.delete_cookie(
+            "access_token",
+            path="/",
+        )
+        response.delete_cookie(
+            "refresh_token",
+            path="/api/auth/refresh",
+        )
+
+        raise HTTPException(
+            status_code=401,
+            detail=str(exc),
+        ) from exc
 
     response.set_cookie(
         key="access_token",
-        value=f"Bearer {new_access_token}",
+        value=f"Bearer {access_token}",
         httponly=True,
+        secure=settings.is_production,
         samesite="lax",
         max_age=15 * 60,
+        path="/",
     )
 
-    return {"status": "Token erfolgreich erneuert"}
+    response.set_cookie(
+        key="refresh_token",
+        value=new_refresh_token,
+        httponly=True,
+        secure=settings.is_production,
+        samesite="lax",
+        max_age=7 * 24 * 60 * 60,
+        path="/api/auth/refresh",
+    )
+
+    return {"message": "Token successfully refreshed"}
 
 
-@router.post("logout", status_code=status.HTTP_200_OK)
-def logout(response: Response):
-    response.delete_cookie("access_token")
+def logout(
+        request: Request,
+        response: Response,
+        auth_service: AuthService = Depends(get_auth_service),
+):
+    refresh_token_value = request.cookies.get("refresh_token")
+
+    auth_service.logout(refresh_token_value)
+
+    response.delete_cookie(
+        "access_token",
+        path="/",
+    )
+
     response.delete_cookie(
         "refresh_token",
         path="/api/auth/refresh",
     )
 
-    return {"message": "Logout erfolgreich"}
+    return {"message": "Successfully logged out"}
+
+
+@router.get("/me")
+def get_me(current_user: User = Depends(get_current_user)):
+    return {
+        "id": current_user.id,
+        "email": current_user.email,
+        "is_admin": current_user.isAdmin,
+    }

@@ -1,3 +1,7 @@
+import os
+# Test-Konfiguration setzen, bevor database.py importiert wird
+os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["SECRET_KEY"] = "test-secret-key"
 import sys
 from pathlib import Path
 import pytest
@@ -6,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.pool.impl import StaticPool
+
 
 # Sicherstellen, dass `src` im Importpfad liegt, egal von wo `pytest` gestartet wird
 
@@ -56,21 +61,28 @@ def auth_client(make_router_client):
     app.dependency_overrides.clear()
 
 
-@pytest.fixture()
+@pytest.fixture
 def db_session():
     engine = create_engine(
-        "sqlite:///:memory:",
+        "sqlite://",
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
     Base.metadata.create_all(bind=engine)
 
-    session = TestingSessionLocal()
+    TestingSessionLocal = sessionmaker(
+        autocommit=False,
+        autoflush=False,
+        bind=engine,
+    )
+
+    db = TestingSessionLocal()
+
     try:
-        yield session
+        yield db
     finally:
-        session.close()
+        db.close()
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
 

@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from api.dependencies.auth_dependencies import get_current_user
 from database import get_db
 
-from serverpackage.utils.security import get_current_user
 from models.price_alarm_model import PriceAlarm
 from schemas.price_alert_schema import CreateAlertSchema, AlertResponseSchema
 router = APIRouter(tags=["alerts"])

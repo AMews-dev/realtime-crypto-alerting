@@ -1,12 +1,26 @@
-import psycopg2
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-datebaseurl = "postgresql+psycopg2://postgres:12345@localhost:5433/cryptoDB"
+from config.settings import settings
 
-engine = create_engine(datebaseurl)
+if settings.DATABASE_URL.startswith("sqlite"):
+    engine = create_engine(
+        settings.DATABASE_URL,
+        connect_args={"check_same_thread": False},
+    )
+else:
+    engine = create_engine(
+        settings.DATABASE_URL,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+    )
 
-SessionLocal = sessionmaker(autoflush=False, bind=engine)
+SessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine,
+)
 
 Base = declarative_base()
 
@@ -19,16 +33,15 @@ def get_db():
         db.close()
 
 
-def check_db_connection():
-    """Prüft beim Serverstart, ob PostgreSQL erreichbar ist."""
+def check_db_connection() -> bool:
+    """Prüft, ob PostgreSQL erreichbar ist."""
     try:
-        # Wir öffnen kurz manuell eine Verbindung
         with engine.connect() as connection:
-            # Wir senden den simpelsten SQL-Befehl der Welt (gibt einfach nur 1 zurück)
             connection.execute(text("SELECT 1"))
-        print("✅ [DATABASE] Verbindung zu PostgreSQL erfolgreich hergestellt!")
+
+        print("✅ [DATABASE] PostgreSQL-Verbindung erfolgreich.")
         return True
-    except Exception as e:
-        print("❌ [DATABASE] Verbindung zu PostgreSQL FEHLGESCHLAGEN!")
-        print(f"Fehlermeldung: {e}")
+
+    except Exception:
+        print("❌ [DATABASE] PostgreSQL nicht erreichbar.")
         return False

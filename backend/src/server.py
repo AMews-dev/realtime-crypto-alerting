@@ -7,6 +7,8 @@ from api.routes import auth
 from api.routes import bots
 from api.ws.router import router as ws_router
 from botpackage.manager import BotManager
+from config.settings import settings
+from models.bot_model import BotModel
 from repositories.bot_repository import BotRepository
 from contextlib import asynccontextmanager
 import sys
@@ -24,21 +26,36 @@ from api.ws.queue_broadcaster import QueueBroadcaster
 logger = logging.getLogger(__name__)
 
 
-def seed_initial_bot() -> None:
-    """Legt bei leerer DB einen Standard-Bot an (ohne ihn doppelt zu starten)."""
-    with SessionLocal() as db:
-        repo = BotRepository(db)
-        if not repo.get_all():
-            created = repo.create_bot("BTC")
-            logger.info("Standard-Bot %s (ID=%s) angelegt.", created.symbol, created.id)
+def seed_initial_bot():
+    db = SessionLocal()
+
+    try:
+        existing_bot = db.query(BotModel).filter(
+            BotModel.symbol == "btc"
+        ).first()
+
+        if existing_bot:
+            return
+
+        bot = BotModel(symbol="btc")
+        db.add(bot)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    finally:
+        db.close()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Datenbank-Verbindung prüfen
     if not check_db_connection():
-        logger.error("Server-Start abgebrochen: Datenbank nicht erreichbar.")
-        sys.exit(1)
+        raise RuntimeError(
+            "Server-Start abgebrochen: Datenbank nicht erreichbar."
+        )
 
     notification_queue: asyncio.Queue = asyncio.Queue()
     connection_manager = ConnectionManager()
@@ -49,7 +66,7 @@ async def lifespan(app: FastAPI):
     app.state.connection_manager = connection_manager
     app.state.bot_manager = manager
 
-    Base.metadata.create_all(bind=engine)
+    #Base.metadata.create_all(bind=engine)
     seed_initial_bot()
 
     broadcaster_task = asyncio.create_task(broadcaster.run(), name="queue-broadcaster")
@@ -72,8 +89,9 @@ limiter = Limiter(key_func=get_remote_address)
 app = FastAPI(lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 origins = [
-    "http://localhost:5173"
+    settings.FRONTEND_ORIGIN
 ]
 
 app.add_middleware(
@@ -90,4 +108,9 @@ app.include_router(bots.router)
 app.include_router(ws_router)
 
 if __name__ == "__main__":
-    uvicorn.run("server:app", host="localhost", port=8000, reload=True)
+    uvicorn.run(
+        "server:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=settings.APP_ENV == "development"
+    )

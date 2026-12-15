@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 
+from api.dependencies.auth_dependencies import get_current_admin
 from database import get_db
 from exceptions.bot_exceptions import BotNotFoundError, BotRunningError
 
@@ -8,41 +9,14 @@ from schemas.bot_schema import BotCreateSchema, BotCreateResponseSchema
 from sqlalchemy.exc import SQLAlchemyError
 from fastapi import HTTPException, Request, Depends, status
 
-router = APIRouter(tags=["bots"])
 from repositories.bot_repository import BotRepository
 from botpackage.manager.bot_manager import BotManager
+
+router = APIRouter(prefix="/bots", tags=["bots"], dependencies=[Depends(get_current_admin)])
 
 
 def get_bot_manager(request: Request) -> BotManager:
     return request.app.state.bot_manager
-
-
-# @router.get("/api/v1/debug/bots")
-# async def get_debug_bot_states(db: Session = Depends(get_db)):
-#     repo = BotRepository(db)
-#     bot_debug_data = {}
-#
-#     for symbol, bot in manager.active_bots.items():
-#         bot_debug_data[symbol] = {
-#             "running": bot.running,
-#             "stream_url": bot.stream_url,
-#             "cached_alerts_count": len(bot.cached_alerts),
-#             # "cached_alerts": [
-#             #     {
-#             #         "id": a["id"],
-#             #         "alarm_type": str(a["alarm_type"]),
-#             #         "direction": str(a["direction"]),
-#             #         "target_price": a["target_price"],
-#             #         "target_percentage": a["target_percentage"],
-#             #         "user_id": a["user_id"]
-#             #     } for a in bot.cached_alerts
-#             # ]
-#         }
-#
-#     return {
-#         "total_active_bots": len(manager.active_bots),
-#         "bots": bot_debug_data
-#     }
 
 
 @router.post("/createbot", response_model=BotCreateResponseSchema)
