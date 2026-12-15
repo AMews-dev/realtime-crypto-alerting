@@ -22,7 +22,6 @@ if str(SRC_DIR) not in sys.path:
 from database import Base, get_db  # noqa: E402
 import models.bot_model  # noqa: F401, E402 – registriert BotModel auf Base.metadata
 import models.user_model
-import models.coin_model
 import models.price_alarm_model
 import api.routes.auth as auth_module
 
