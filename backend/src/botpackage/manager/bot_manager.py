@@ -38,21 +38,27 @@ class BotManager:
                 raise BotRunningError(symbol)
 
             #set db status running
-            updated_bot = repo.set_running(bot_id, True)
-
-            if updated_bot is None:
+            was_updated = repo.set_running(bot_id, True)
+            if not was_updated:
                 raise BotNotFoundError(str(bot_id))
             db.commit()
 
+            # Aktuelles Bot-Objekt nach dem Commit erneut laden
+            refreshed_bot = repo.get_by_id(bot_id)
+            if refreshed_bot is None:
+                raise BotNotFoundError(str(bot_id))
+
+
+
         # create bot object and start asyncio task
         new_bot = Bot(
-            db_bot=updated_bot,
+            db_bot=refreshed_bot,
             notification_queue=self.notification_queue,
         )
         self.active_bots[symbol] = new_bot
         new_bot.task = asyncio.create_task(new_bot.run())
 
-        return updated_bot
+        return refreshed_bot
 
     async def stop_bot(self, bot_id: int) -> BotInfoResponse:
 

@@ -1,7 +1,12 @@
+
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+).replace(/\/+$/, '');
 
 interface User {
+  id?: number;
   email: string;
   is_admin?: boolean;
 }
@@ -9,33 +14,101 @@ interface User {
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
-  login: ( user: User) => void; 
+  isLoading: boolean;
+
+  login: (user: User) => void;
   logout: () => void;
+  checkAuth: () => Promise<void>;
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set) => ({
+let checkAuthPromise: Promise<void> | null = null;
+
+export const useAuthStore = create<AuthState>((set) => ({
+  user: null,
+  isAuthenticated: false,
+  isLoading: true,
+
+  login: (user) => {
+    set({
+      user,
+      isAuthenticated: true,
+      isLoading: false,
+    });
+  },
+
+  logout: () => {
+    set({
       user: null,
       isAuthenticated: false,
+      isLoading: false,
+    });
+  },
 
-      // Nimmt jetzt nur das user-Objekt entgegen
-      login: ( user: User) => {
-        set({
-          user: user,
-          isAuthenticated: true,
+  checkAuth: async () => {
+    if (checkAuthPromise) {
+      return checkAuthPromise;
+    }
+
+    checkAuthPromise = (async () => {
+      try {
+        let response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+          credentials: 'include',
         });
-      },
 
-      logout: () => {
+        if (response.status === 401) {
+          const refreshResponse = await fetch(
+            `${API_BASE_URL}/api/auth/refresh`,
+            {
+              method: 'POST',
+              credentials: 'include',
+            }
+          );
+
+          if (!refreshResponse.ok) {
+            set({
+              user: null,
+              isAuthenticated: false,
+              isLoading: false,
+            });
+            return;
+          }
+
+          response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+            credentials: 'include',
+          });
+        }
+
+        if (!response.ok) {
+          set({
+            user: null,
+            isAuthenticated: false,
+            isLoading: false,
+          });
+          return;
+        }
+
+        const user: User = await response.json();
+
+        set({
+          user,
+          isAuthenticated: true,
+          isLoading: false,
+        });
+
+      } catch (error) {
+        console.error('Authentifizierung fehlgeschlagen:', error);
+
         set({
           user: null,
           isAuthenticated: false,
+          isLoading: false,
         });
-      },
-    }),
-    {
-      name: 'auth-storage', // Key im localStorage für den User-Status
-    }
-  )
-);
+
+      } finally {
+        checkAuthPromise = null;
+      }
+    })();
+
+    return checkAuthPromise;
+  },
+}));

@@ -3,6 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../authStore';
 import { Mail, Lock, User, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
 export function AuthPage() {
   const [isLogin, setIsLogin] = useState(true);
 
@@ -23,7 +27,7 @@ export function AuthPage() {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:8000/login", {
+      const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -58,7 +62,7 @@ export function AuthPage() {
     setLoading(true);
 
     try {
-      const response = await fetch('http://localhost:8000/register', {
+      const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: "include",

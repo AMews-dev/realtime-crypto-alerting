@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useAuthStore } from '../../auth/authStore';
-import { TrendingUp, TrendingDown, BellPlus, Wifi, WifiOff } from 'lucide-react';
+import { BellPlus, Wifi, WifiOff } from 'lucide-react';
 import { CreateAlertModal } from '../../alerts/CreateAlertModal';
 import { useCryptoTickers } from '../useCryptoWebSocket';
 interface CoinData {
@@ -10,17 +10,13 @@ interface CoinData {
   change24h: number;
 }
 
+
 export function DashboardPage() {
   const [selectedCoin, setSelectedCoin] = useState<{ symbol: string; price: number } | null>(null);
   const token = useAuthStore((state) => state.isAuthenticated);
-  /*   const [coins, setCoins] = useState<Record<string, CoinData>>({
-      BTCUSDT: { symbol: 'BTCUSDT', name: 'Bitcoin', price: 95000, change24h: 2.4 },
-      ETHUSDT: { symbol: 'ETHUSDT', name: 'Ethereum', price: 3400, change24h: -1.2 },
-      SOLUSDT: { symbol: 'SOLUSDT', name: 'Solana', price: 180, change24h: 5.8 },
-    }); */
+
   // WebSocket-Verbindung zu FastAPI
-  const coins = useCryptoTickers();
-  const isConnected = Object.keys(coins).length > 0;
+ const { tickers: coins, isConnected } = useCryptoTickers();
   return (
     <div className="w-full min-h-screen bg-[#0d1117] text-slate-100 p-4 md:p-8">
       <div className="w-full max-w-[1600px] mx-auto space-y-6">
@@ -29,7 +25,6 @@ export function DashboardPage() {
         <div className="flex items-center justify-between bg-slate-900/60 backdrop-blur-md p-5 rounded-xl border border-slate-800">
           <div>
             <h1 className="text-xl font-bold text-white">Crypto Market Overview</h1>
-            <p className="text-xs text-slate-400 mt-0.5">Echtzeit-Kurse direkt über dein FastAPI Backend</p>
           </div>
           <div className="flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium border border-slate-700 bg-slate-950">
             {Object.keys(coins).length > 0 ? (
