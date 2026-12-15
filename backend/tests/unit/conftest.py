@@ -1,9 +1,11 @@
 import pytest
 from unittest.mock import MagicMock, Mock
 
+from sqlalchemy.orm.path_registry import TokenRegistry
+
 from repositories.user_repository import UserRepository
 from services.auth_service import AuthService
-
+from repositories.refresh_token_repository import RefreshTokenRepository
 
 class FakeUser:
     def __init__(self):
@@ -21,6 +23,10 @@ def fake_user():
 @pytest.fixture
 def mock_user_repo() -> MagicMock:
     return MagicMock(spec=UserRepository)
+
+@pytest.fixture
+def mock_refresh_token_repo() -> MagicMock:
+    return MagicMock(spec=RefreshTokenRepository)
 
 
 @pytest.fixture
@@ -51,6 +57,7 @@ def mock_decode_jwt():
 @pytest.fixture
 def auth_service(
     mock_user_repo,
+    mock_refresh_token_repo,
     mock_hash_pw,
     mock_verify_pw,
     mock_create_access_token,
@@ -59,6 +66,7 @@ def auth_service(
 ):
     return AuthService(
         user_repo=mock_user_repo,
+        refresh_repo=mock_refresh_token_repo,
         hash_pw_fn=mock_hash_pw,
         verify_pw_fn=mock_verify_pw,
         create_access_token_fn=mock_create_access_token,

@@ -117,7 +117,8 @@ class AuthService:
         return user, access_token, refresh_token
 
     def refresh_access_token(self, refresh_token_str: str):
-
+        if not refresh_token_str:
+            raise InvalidTokenError("Refresh token is missing")
         try:
             payload = self.decode_jwt(refresh_token_str)
 
