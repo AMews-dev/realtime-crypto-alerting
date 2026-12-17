@@ -3,8 +3,10 @@ import asyncio
 from sqlalchemy.orm import Session
 
 from repositories.bot_repository import BotRepository, BotInfoResponse
+from services.notification_service import NotificationService
+
 from utils.symbols import normalize_pair
-from ..bots.bot import Bot
+from workers.bot_worker import Bot
 import logging
 from models.bot_model import BotModel
 from database import SessionLocal
@@ -15,9 +17,10 @@ completeUrl = "wss://stream.binance.com:9443/ws/btcusdt@trade"
 
 
 class BotManager:
-    def __init__(self, notification_queue: asyncio.Queue):
+    def __init__(self, notification_queue: asyncio.Queue, notification_service: NotificationService):
 
         self.notification_queue = notification_queue
+        self.notification_service = notification_service
         self.active_bots: dict[str, Bot] = {}
 
     async def start_bot(self, bot_id: int) -> BotInfoResponse:
@@ -37,7 +40,7 @@ class BotManager:
             ):
                 raise BotRunningError(symbol)
 
-            #set db status running
+            # set db status running
             was_updated = repo.set_running(bot_id, True)
             if not was_updated:
                 raise BotNotFoundError(str(bot_id))
@@ -48,12 +51,11 @@ class BotManager:
             if refreshed_bot is None:
                 raise BotNotFoundError(str(bot_id))
 
-
-
         # create bot object and start asyncio task
         new_bot = Bot(
             db_bot=refreshed_bot,
             notification_queue=self.notification_queue,
+            notification_service=self.notification_service
         )
         self.active_bots[symbol] = new_bot
         new_bot.task = asyncio.create_task(new_bot.run())
@@ -64,6 +66,7 @@ class BotManager:
 
         with SessionLocal() as db:
             repo = BotRepository(db)
+
             bot_info = repo.get_by_id(bot_id)
 
             if bot_info is None:
@@ -72,38 +75,63 @@ class BotManager:
             symbol = bot_info.symbol.upper()
             active_bot = self.active_bots.pop(symbol, None)
 
-        if active_bot is not None and active_bot.task is not None and not active_bot.task.done():
-            active_bot.task.cancel()
-            try:
-                await active_bot.task
-            except asyncio.CancelledError:
-                pass
+        # Laufenden Bot-Task stoppen
+        if active_bot is not None:
+            if active_bot.task is not None and not active_bot.task.done():
+                active_bot.task.cancel()
 
+                try:
+                    await active_bot.task
+                except asyncio.CancelledError:
+                    pass
+
+        # Datenbankstatus aktualisieren
         with SessionLocal() as db:
             repo = BotRepository(db)
-            updated_bot = repo.set_running(bot_id, False)
+
+            success = repo.set_running(bot_id, False)
+
+            if not success:
+                raise BotNotFoundError(str(bot_id))
+
+            db.commit()
+
+            # Aktualisiertes Bot-Objekt laden
+            updated_bot = repo.get_by_id(bot_id)
 
             if updated_bot is None:
                 raise BotNotFoundError(str(bot_id))
-            db.commit()
-        return updated_bot
+
+            return updated_bot
+
+    async def stop_all_bots(self):
+        for bot in list(self.active_bots.values()):
+            await self.stop_bot(bot.id)
 
     def update_bot(self):
         pass
 
-    async def delete_bot(self, symbol, db: Session):
-        db_bot = db.query(BotModel).filter(BotModel.symbol == symbol).first()
-        if not db_bot:
-            raise ValueError("did not found bot")
-        if symbol in self.active_bots:
-            try:
-                await self.stop_bot(symbol)
-            except Exception as e:
-                logging.warning(f"Konnte laufenden Bot-Task für {symbol} nicht sauber stoppen: {e}")
+    async def delete_bot(self, symbol: str, db: Session):
+        db_bot = db.query(BotModel).filter(
+            BotModel.symbol == symbol
+        ).first()
 
+        if db_bot is None:
+            raise BotNotFoundError(symbol)
+
+        bot_id = db_bot.id
+
+        # Laufenden Bot zuerst stoppen
+        await self.stop_bot(bot_id)
+
+        # Bot aus Datenbank löschen
         db.delete(db_bot)
         db.commit()
-        logging.info(f"Bot {symbol} erfolgreich aus Datenbank und RAM gelöscht.")
+
+        logging.info(
+            "Bot %s erfolgreich aus Datenbank und RAM gelöscht.",
+            symbol,
+        )
 
     async def restore_active_bots(self) -> None:
         logging.info("Starte Wiederherstellung der aktiven Bots aus der Datenbank...")
@@ -123,8 +151,11 @@ class BotManager:
             try:
                 await self.start_bot(bot_item.id)
                 await asyncio.sleep(1)
-            except Exception as e:
-                logging.error("Fehler beim Wiederherstellen von Bot %s: %s", bot_item.id, e)
+            except Exception:
+                    logging.exception(
+                    "Fehler beim Wiederherstellen von Bot %s",
+                    bot_item.id
+                )
 
     async def reload_bot_alerts(self, symbol: str) -> None:
         normalized_symbol = normalize_pair(symbol)
@@ -135,9 +166,7 @@ class BotManager:
             logging.info("Kein aktiver Bot im RAM für %s gefunden.", normalized_symbol)
             return
 
-        with SessionLocal() as db:
-            db.expire_all()
-            await bot.load_alerts(db)
+        await bot.load_alerts()
 
         logging.info("RAM-Cache für Bot '%s' erfolgreich aktualisiert.", normalized_symbol)
 

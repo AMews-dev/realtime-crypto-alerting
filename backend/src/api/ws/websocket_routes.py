@@ -1,4 +1,4 @@
-
+import asyncio
 import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -15,7 +15,7 @@ def get_connection_manager(websocket: WebSocket) -> ConnectionManager:
     return websocket.app.state.connection_manager
 
 
-def authenticate_websocket(websocket: WebSocket) -> dict:
+def authenticate_websocket(websocket: WebSocket) -> int:
     cookie_token = websocket.cookies.get("access_token")
 
     if not cookie_token:
@@ -25,31 +25,37 @@ def authenticate_websocket(websocket: WebSocket) -> dict:
 
     payload = decode_jwt(token)
 
-    if not payload.get("sub"):
+    if not payload or not payload.get("sub"):
         raise ValueError("Invalid token payload")
 
-    return payload
+    user_id = int(payload["sub"])
+
+    return user_id
 
 
 @router.websocket("/ws/prices")
 async def websocket_prices(websocket: WebSocket) -> None:
-
     try:
-        payload = authenticate_websocket(websocket)
+        user_id = authenticate_websocket(websocket)
 
-    except Exception:
-        logger.warning("WebSocket-Verbindung wegen ungültigem Token abgelehnt.")
+    except (ValueError, TypeError, KeyError):
+
+        logger.warning("Ungültiges WebSocket-Token.")
 
         await websocket.close(code=1008)
+
         return
 
     manager = get_connection_manager(websocket)
 
-    await manager.connect(websocket)
+    await manager.connect(
+        websocket=websocket,
+        user_id=user_id,
+    )
 
     logger.info(
         "WebSocket authentifiziert für User %s",
-        payload["sub"],
+        user_id,
     )
 
     try:
@@ -57,10 +63,22 @@ async def websocket_prices(websocket: WebSocket) -> None:
             await websocket.receive_text()
 
     except WebSocketDisconnect:
-        logger.info("Client hat WebSocket sauber geschlossen.")
+        logger.info(
+            "WebSocket-Verbindung von User %s geschlossen.",
+            user_id,
+        )
 
-    except Exception:
-        logger.exception("Fehler auf WebSocket-Verbindung")
+    except asyncio.CancelledError:
+        raise
+
+    except (RuntimeError, OSError):
+        logger.exception(
+            "Fehler auf WebSocket-Verbindung von User %s",
+            user_id,
+        )
 
     finally:
-        manager.disconnect(websocket)
+        manager.disconnect(
+            websocket=websocket,
+            user_id=user_id,
+        )

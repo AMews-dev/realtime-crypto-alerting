@@ -1,45 +1,118 @@
 
 import asyncio
 import logging
+
 from fastapi import WebSocket, WebSocketDisconnect
 
 logger = logging.getLogger(__name__)
 
 
 class ConnectionManager:
-    def __init__(self) -> None:
-        self._connections: set[WebSocket] = set()
 
-    async def connect(self, websocket: WebSocket) -> None:
+    def __init__(self) -> None:
+        # Benutzer-ID -> Menge seiner WebSocket-Verbindungen
+        self._connections: dict[int, set[WebSocket]] = {}
+
+    async def connect(
+        self,
+        websocket: WebSocket,
+        user_id: int,
+    ) -> None:
         await websocket.accept()
-        self._connections.add(websocket)
+
+        self._connections.setdefault(user_id, set()).add(websocket)
 
         logger.info(
-            "Client verbunden. Aktive Frontends: %d",
+            "Benutzer %s verbunden. Aktive Benutzer: %d",
+            user_id,
             len(self._connections),
         )
 
-    def disconnect(self, websocket: WebSocket) -> None:
-        self._connections.discard(websocket)
+    def disconnect(
+        self,
+        websocket: WebSocket,
+        user_id: int,
+        ) -> None:
+        user_connections = self._connections.get(user_id)
+
+        if user_connections is None:
+            return
+
+        user_connections.discard(websocket)
+
+        if not user_connections:
+            self._connections.pop(user_id, None)
 
         logger.info(
-            "Client getrennt. Aktive Frontends: %d",
+            "Benutzer %s getrennt. Aktive Benutzer: %d",
+            user_id,
             len(self._connections),
         )
 
     async def broadcast(self, message: dict) -> None:
-        if not self._connections:
+        """Sendet öffentliche Kursupdates an alle Nutzer."""
+
+        connections = [
+            (user_id, ws)
+            for user_id, sockets in self._connections.items()
+            for ws in list(sockets)
+        ]
+
+        if not connections:
             return
 
-        async def send(ws: WebSocket) -> None:
+
+
+        async def send(user_id: int, ws: WebSocket):
             try:
                 await ws.send_json(message)
+
             except (WebSocketDisconnect, RuntimeError, OSError):
-                self.disconnect(ws)
+                self.disconnect(ws, user_id)
+
             except Exception:
-                logger.exception("Fehler beim Senden an WebSocket-Client")
-                self.disconnect(ws)
+                logger.exception(
+                    "Fehler beim Senden an Benutzer %s",
+                    user_id,
+                )
+                self.disconnect(ws, user_id)
 
         await asyncio.gather(
-            *(send(ws) for ws in list(self._connections))
+            *(send(user_id, ws) for user_id, ws in connections),
+            return_exceptions=True
+        )
+
+    async def send_to_user(
+        self,
+        user_id: int,
+        message: dict,
+    ) -> None:
+        """Sendet eine Nachricht ausschließlich an einen Benutzer."""
+
+        connections = list(self._connections.get(user_id, set()))
+
+        if not connections:
+            logger.info(
+                "Benutzer %s ist nicht verbunden. Nachricht nicht zugestellt.",
+                user_id,
+            )
+            return
+
+        async def send(ws: WebSocket):
+            try:
+                await ws.send_json(message)
+
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                self.disconnect(ws, user_id)
+
+            except Exception:
+                logger.exception(
+                    "Fehler beim Senden an Benutzer %s",
+                    user_id,
+                )
+                self.disconnect(ws, user_id)
+
+        await asyncio.gather(
+            *(send(ws) for ws in connections),
+            return_exceptions=True
         )

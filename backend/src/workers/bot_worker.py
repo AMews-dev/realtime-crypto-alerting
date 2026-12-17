@@ -2,25 +2,28 @@ import asyncio
 import logging
 import json
 import websockets
-
-from ..alarm_evaluator import evaluate_alarm_condition
+from sqlalchemy.exc import SQLAlchemyError
+from services.alarm_evaluator import evaluate_alarm_condition
 from database import SessionLocal
 from models.price_alarm_model import PriceAlarm
 
-from datetime import datetime, timezone
-
 
 class Bot:
-    def __init__(self, db_bot, notification_queue) -> None:
+    def __init__(
+            self,
+            db_bot,
+            notification_queue,
+            notification_service,
+    ) -> None:
 
         self.id = db_bot.id
         self.symbol = db_bot.symbol.upper()
         self.notification_queue = notification_queue
+        self.notification_service = notification_service
+
         self.running = False
 
-        base, _, quote = self.symbol.partition("/")
-        quote_asset = (quote or "USDT").lower()
-        self.stream_url = f"wss://stream.binance.com:9443/ws/{base.lower()}{quote_asset}@ticker"
+        self.stream_url = f"wss://stream.binance.com:9443/ws/{self.symbol}@ticker"
 
         self.cached_alerts = []
         self.task: asyncio.Task | None = None
@@ -29,22 +32,42 @@ class Bot:
         """Lädt alle aktiven, noch nicht ausgelösten Alarme für das Symbol in den RAM."""
         base, _, quote = self.symbol.partition("/")
         quote_asset = quote or "USDT"
-        compact_pair = f"{base}{quote_asset}"
+        compact_pair = f"{base}"
 
         with SessionLocal() as db:
             alarms = (
                 db.query(PriceAlarm)
                 .filter(
-                    PriceAlarm.coin_symbol.in_([base, compact_pair, self.symbol]),
+                    PriceAlarm.coin_symbol.in_([
+                        base,
+                        compact_pair,
+                        self.symbol,
+                    ]),
                     PriceAlarm.is_active.is_(True),
                     PriceAlarm.is_triggered.is_(False),
                 )
                 .all()
             )
-            db.expunge_all()
-            self.cached_alerts = alarms
 
-        logging.info("[%s] %s Alarme geladen für %s", self.id, len(self.cached_alerts), self.symbol)
+            self.cached_alerts = [
+                {
+                    "id": a.id,
+                    "user_id": a.user_id,
+                    "coin_symbol": a.coin_symbol,
+                    "alarm_type": a.alarm_type,
+                    "direction": a.direction,
+                    "target_price": a.target_price,
+                    "target_percentage": a.target_percentage,
+                    "reference_price": a.reference_price,
+                }
+                for a in alarms
+            ]
+
+        logging.info(
+            "[%s] %s Alarme geladen",
+            self.id,
+            len(self.cached_alerts),
+        )
 
     def __repr__(self):
         return f"Bot(id={self.id}, symbol='{self.symbol}', running={self.running}, stream={self.stream_url})"
@@ -73,7 +96,7 @@ class Bot:
                                 continue
                             current_price = float(data['c'])  # Aktueller Preis von Binance
                             change_24h = float(data.get("P", 0.0))
-                            #change_24h = float(data['P'])
+                            # change_24h = float(data['P'])
                             pair = data['s']
                             # Preissignal an Frontend weiterleiten
                             if self.notification_queue:
@@ -106,51 +129,48 @@ class Bot:
             self.running = False
             logging.info("[%s] Bot für %s gestoppt.", self.id, self.symbol)
 
-    #
-    # async def stop(self) -> None:
-    #     logging.info(f"[{self.id}] Stopping bot")
-    #     self.running = False
-    #     if self.task is not None and not self.task.done():
-    #         self.task.cancel()
-
-    async def _handle_triggered_alerts(self, triggered, current_price: float):
+    async def _handle_triggered_alerts(
+            self,
+            triggered: list[dict],
+            current_price: float,
+    ):
         if not triggered:
             return
 
-        triggered_ids = [alarm.id for alarm in triggered]
-        triggered_set = set(triggered_ids)
-
-        with SessionLocal() as db:
-            try:
-                db.query(PriceAlarm).filter(PriceAlarm.id.in_(triggered_ids)).update(
-                    {
-                        PriceAlarm.is_triggered: True,
-                        PriceAlarm.is_active: False,
-                        PriceAlarm.last_triggered_at: datetime.now(timezone.utc),
-                    },
-                    synchronize_session=False,
+        try:
+            updated_ids = (
+                await self.notification_service.trigger_alarms_and_create_jobs(
+                    triggered=triggered,
+                    symbol=self.symbol,
+                    triggered_price=current_price,
                 )
-                db.commit()
-            except Exception as e:
-                db.rollback()
-                logging.error("[%s] Fehler beim Speichern ausgelöster Alarme: %s", self.id, e)
-                return
+            )
 
-        # Aus dem RAM-Cache entfernen, damit derselbe Alarm nicht erneut feuert
-        self.cached_alerts = [a for a in self.cached_alerts if a.id not in triggered_set]
+        except SQLAlchemyError:
+            logging.exception(
+                "[%s] Fehler beim Speichern der Alarme und Benachrichtigungsjobs",
+                self.id,
+            )
+            return
 
+        updated_set = set(updated_ids)
+
+        # Nur erfolgreich gespeicherte Alarme aus dem Cache entfernen.
+        self.cached_alerts = [
+            alarm
+            for alarm in self.cached_alerts
+            if alarm["id"] not in updated_set
+        ]
+
+        # Erfolgreich ausgelöste Alarme protokollieren.
         for alarm in triggered:
-            payload = {
-                "type": "ALARM_TRIGGERED",
-                "alarm_id": alarm.id,
-                "user_id": alarm.user_id,
-                "symbol": self.symbol,
-                "triggered_price": current_price,
-            }
-            if self.notification_queue is not None:
-                await self.notification_queue.put(payload)
-
-            logging.info("🚨 ALARM AUSGELÖST [ID: %s] %s bei %s", alarm.id, self.symbol, current_price)
+            if alarm["id"] in updated_set:
+                logging.info(
+                    "ALARM AUSGELÖST [ID: %s] %s bei %s",
+                    alarm["id"],
+                    self.symbol,
+                    current_price,
+                )
 
 
 if __name__ == "__main__":

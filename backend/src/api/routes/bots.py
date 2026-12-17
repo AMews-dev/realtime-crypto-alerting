@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from fastapi import HTTPException, Request, Depends, status
 
 from repositories.bot_repository import BotRepository
-from botpackage.manager.bot_manager import BotManager
+from manager import BotManager
 
 router = APIRouter(prefix="/bots", tags=["bots"], dependencies=[Depends(get_current_admin)])
 

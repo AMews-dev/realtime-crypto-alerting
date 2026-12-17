@@ -18,9 +18,11 @@ from database import Base
 
 # Alle Models importieren, damit SQLAlchemy sie registriert
 from models.user_model import User
+from models.bot_model import BotModel
 from models.price_alarm_model import PriceAlarm
 from models.refresh_token_model import RefreshToken
-from models.bot_model import BotModel
+from models.notification_job_model import NotificationJob
+from models.notification_preference_model import NotificationPreference
 
 # Alembic-Konfiguration
 config = context.config

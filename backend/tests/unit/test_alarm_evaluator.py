@@ -1,9 +1,6 @@
-
-from types import SimpleNamespace
-
 import pytest
 
-from botpackage.alarm_evaluator import evaluate_alarm_condition
+from services.alarm_evaluator import evaluate_alarm_condition
 from models.price_alarm_model import AlarmType, AlarmDirection, PriceAlarm
 
 
